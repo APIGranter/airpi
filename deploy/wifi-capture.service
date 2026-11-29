@@ -1,0 +1,17 @@
+[Unit]
+Description=WiFi Capture Console (Flask)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=__PROJECT_DIR__
+Environment=CAPTURE_DIR=__PROJECT_DIR__/captures
+Environment=WIFI_CONFIG=__PROJECT_DIR__/config.json
+ExecStart=__PROJECT_DIR__/.venv/bin/python __PROJECT_DIR__/app.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

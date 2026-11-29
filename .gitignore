@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Runtime / instance state — never commit (may hold local settings or tokens)
+config.json
+*.log
+
+# Captured handshakes + event logs (large, sensitive, per-engagement)
+/captures/*
+!/captures/.gitkeep
+/logs/*
+!/logs/.gitkeep
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

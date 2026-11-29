@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AirPi Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;800&display=swap">
+  <link rel="stylesheet" href="{{ asset_url('style.css') }}">
+</head>
+<body>
+  <header>
+    <div class="titlebar">
+      <span class="dots"><i></i><i></i><i></i></span>
+      <span class="tb-path">airpi@kali: ~/console</span>
+      <span class="tb-tag">monitor console</span>
+    </div>
+    <div class="hero">
+      <div class="title">
+        <h1>AIR<b>PI</b></h1>
+        <p>passive WPA / WPA2 handshake console &middot; airodump-ng + tmux &middot; Raspberry Pi 5</p>
+      </div>
+      <div class="notice">
+        <strong>Authorized use only.</strong> Use this tool solely on networks you own or have
+        explicit permission to test. Capturing traffic from other networks may be illegal.
+      </div>
+    </div>
+  </header>
+
+  <div id="toasts" class="toasts"></div>
+
+  <main>
+    <section class="card">
+      <h2>1. Adapters &amp; discovery</h2>
+      <div class="row primary-row">
+        <button id="prepare-btn" type="button">Prepare adapters</button>
+        <button id="scan-btn" type="button">Scan networks</button>
+        <label>Band
+          <select id="band">
+            <option value="auto">Auto (all)</option>
+            <option value="2.4">2.4 GHz</option>
+            <option value="5">5 GHz</option>
+          </select>
+        </label>
+        <label>Scan seconds
+          <input id="scan-seconds" type="number" min="3" max="120" value="15">
+        </label>
+      </div>
+      <p id="ready-status" class="ready warn">No monitor adapters yet &mdash; click &ldquo;Prepare adapters&rdquo;.</p>
+      <p id="scan-status" class="muted"></p>
+      <pre id="scan-output" class="output muted"></pre>
+
+      <details class="advanced">
+        <summary>Advanced</summary>
+        <div class="row">
+          <label>Capture adapter
+            <select id="iface"><option value="auto">Auto (adapter pool)</option></select>
+          </label>
+          <label>Scan adapter
+            <select id="scan-iface"><option value="">Auto (ready monitor)</option></select>
+          </label>
+          <button id="refresh-ifaces" class="ghost" type="button">Refresh</button>
+          <button id="monitor-btn" class="ghost" type="button">Monitor mode (manual)</button>
+        </div>
+        <p class="hint muted">Prepare adapters handles monitor mode for you. Use these only to force a specific adapter.</p>
+        <p id="monitor-output" class="output muted"></p>
+      </details>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Adapter pool</h2>
+        <span id="pool-summary" class="muted"></span>
+      </div>
+      <div id="pool-list" class="pool-list"></div>
+      <h3>Queue</h3>
+      <div id="queue-list" class="queue-list"><p class="muted">Nothing queued.</p></div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>2. Select networks</h2>
+        <div class="row compact">
+          <label>Timeout (s)
+            <input id="capture-timeout" type="number" min="30" max="3600" value="300">
+          </label>
+          <label>Retries
+            <input id="retry-count" type="number" min="0" max="10" value="0">
+          </label>
+          <button id="start-btn" type="button">Start on selected</button>
+        </div>
+      </div>
+      <div class="row compact filter-row">
+        <input id="network-search" type="search" placeholder="Search ESSID / BSSID">
+        <label class="inline"><input id="wpa-only" type="checkbox"> WPA only</label>
+        <span id="network-count" class="muted"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="check"><input id="select-all" type="checkbox" title="Select all visible"></th>
+              <th>ESSID</th><th>BSSID</th><th>Ch</th><th>Power</th><th>Privacy</th><th>Cipher</th>
+            </tr>
+          </thead>
+          <tbody id="network-body">
+            <tr><td colspan="7" class="muted">Run a scan to discover networks.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>3. Live sessions</h2>
+        <div class="row compact">
+          <span id="capture-eta" class="eta"></span>
+          <button id="stop-all-btn" class="danger ghost" type="button">Cancel all</button>
+        </div>
+      </div>
+      <div id="capture-list" class="capture-list">
+        <p class="muted">No captures started yet.</p>
+      </div>
+    </section>
+
+    <section class="card wide">
+      <div class="section-head">
+        <h2>4. Stored captures</h2>
+        <div class="row compact">
+          <a class="button-link" href="/api/captures/export">Export bundle (.zip)</a>
+          <a class="button-link ghost-link" href="/api/captures/download-all">Raw files (.zip)</a>
+        </div>
+      </div>
+      <p class="muted">Kept across restarts. Export to your main PC to run dictionaries there.</p>
+      <div class="row compact archive-tools">
+        <label>Show
+          <select id="archive-status">
+            <option value="all">All</option>
+            <option value="complete">Complete</option>
+            <option value="incomplete">Incomplete</option>
+          </select>
+        </label>
+        <button id="select-incomplete" class="ghost small" type="button">Select incomplete</button>
+        <button id="archive-delete" class="ghost danger small" type="button">Delete selected</button>
+        <span id="archive-count" class="muted"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="check"><input id="archive-select-all" type="checkbox" title="Select all shown"></th>
+              <th>Network</th><th>BSSID</th><th>Status</th>
+              <th>Duration</th><th>File</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="archive-body">
+            <tr><td colspan="7" class="muted">No stored captures yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Pi health</h2>
+        <span id="health-updated" class="muted"></span>
+      </div>
+      <div id="health" class="health"></div>
+      <div class="row compact telegram-row">
+        <button id="telegram-test" class="ghost small" type="button">Send Telegram test</button>
+        <span id="telegram-status" class="muted"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <h2>Settings</h2>
+        <button id="save-config" class="ghost" type="button">Save settings</button>
+      </div>
+      <div id="settings" class="settings"></div>
+    </section>
+
+    <section class="card">
+      <h2>Event log</h2>
+      <div id="event-list" class="event-list"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span>WiFi Capture Console &middot; airodump-ng + tmux on Raspberry Pi 5 &middot; build {{ asset_build }}</span>
+    <span>Built by <a href="https://github.com/APIGranter" target="_blank" rel="noopener">@APIGranter</a></span>
+  </footer>
+
+  <script src="{{ asset_url('app.js') }}"></script>
+</body>
+</html>
