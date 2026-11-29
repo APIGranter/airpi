@@ -19,6 +19,13 @@ MIN_EAPOL_FRAMES = 2
 VERIFIED_THRESHOLD = 70
 INDEX_FILE = "index.json"
 
+# tshark renamed these fields across Wireshark versions; try modern names first.
+_EAPOL_FIELDS = (
+    ("wlan_rsna_eapol.keydes.replay_counter", "wlan_rsna_eapol.keydes.nonce"),
+    ("eapol.keydes.replay_counter", "eapol.keydes.nonce"),
+    ("eapol_key.replay_counter", "eapol_key.nonce"),
+)
+
 
 class CaptureManager:
     def __init__(
@@ -28,11 +35,14 @@ class CaptureManager:
         retry_window=120,
         disk_limit_mb=512,
         notifier=None,
+        post_capture_seconds=45,
     ):
         self.capture_dir = ensure_dir(os.path.abspath(capture_dir))
         self.index_path = os.path.join(self.capture_dir, INDEX_FILE)
         self.pool = pool or AdapterPool()
         self.retry_window = retry_window
+        self.post_capture_seconds = max(5, int(post_capture_seconds))
+        self._eapol_fields = None  # cached working (replay, nonce) tshark field names
         self.disk_limit_mb = disk_limit_mb
         self.notifier = notifier
         self._captures = {}
@@ -56,6 +66,7 @@ class CaptureManager:
                 record.setdefault("pids", [])
                 record.setdefault("evidence", "")
                 record.setdefault("band", "auto")
+                record.setdefault("first_hit_at", None)
                 record.setdefault("verified", False)
                 record.setdefault("confidence", 0)
                 record.setdefault("needs_review", False)
@@ -340,7 +351,11 @@ class CaptureManager:
     ):
         bssid = network["bssid"].strip().upper()
         channel = network.get("channel")
-        band = band or network.get("band") or self._band_for(channel)
+        # Resolve the radio band from the channel so a 5 GHz target is never
+        # handed a 2.4-only adapter (it waits for a band-capable one instead).
+        # An explicit 2.4/5 choice is honoured; "auto"/unset derives from channel.
+        if band not in ("2.4", "5"):
+            band = self._band_for(channel)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         capture_id = "cap_%s_%s_%s" % (
             bssid.replace(":", "").lower(),
@@ -485,51 +500,68 @@ class CaptureManager:
                 if not latest or latest["status"] != "running":
                     return
 
-            if found:
+            now = time.time()
+            first_hit = current.get("first_hit_at")
+
+            # First sign of a handshake: commit to completing it. Keep listening
+            # (even past the nominal timeout) until aircrack verifies it or a short
+            # grace window elapses, instead of stopping on the very first frame.
+            if found and first_hit is None:
+                with self._lock:
+                    rec = self._captures.get(capture_id)
+                    if rec and rec["status"] == "running":
+                        rec["first_hit_at"] = now
+                        self._save()
+                first_hit = now
+                events.add(
+                    "info",
+                    "%s: handshake frames seen, confirming..." % current["essid"],
+                    "capture",
+                )
+
+            # A verified, complete handshake is all we need - stop now.
+            if verified:
                 self._kill(current["session"], current.get("pids", []))
                 self._finish(
-                    capture_id,
-                    "captured",
-                    "EAPOL handshake captured",
-                    evidence,
-                    verified,
-                    confidence,
-                    evidence_lines,
-                    signals,
+                    capture_id, "captured", "Verified EAPOL handshake captured",
+                    evidence, verified, confidence, evidence_lines, signals,
                 )
                 return
 
-            if not alive:
-                self._finish(
-                    capture_id,
-                    "failed",
-                    "airodump-ng session ended before a handshake was captured",
-                    evidence,
-                    verified,
-                    confidence,
-                    evidence_lines,
-                    signals,
+            if first_hit is not None:
+                # Saw EAPOL but not verified yet: keep collecting until the grace
+                # window closes or airodump dies, then keep what we have.
+                if now >= first_hit + self.post_capture_seconds or not alive:
+                    self._kill(current["session"], current.get("pids", []))
+                    self._finish(
+                        capture_id, "captured",
+                        "EAPOL handshake captured (not fully verified)",
+                        evidence, verified, confidence, evidence_lines, signals,
+                    )
+                    return
+            else:
+                # Nothing seen yet: fail fast if airodump died, else expire at the
+                # timeout so the scheduler can move on to another target.
+                if not alive:
+                    self._finish(
+                        capture_id, "failed",
+                        "airodump-ng session ended before a handshake was captured",
+                        evidence, verified, confidence, evidence_lines, signals,
+                    )
+                    return
+                deadline = (
+                    current["started_at"]
+                    + current["timeout"]
+                    + current.get("paused_total", 0)
                 )
-                return
-
-            deadline = (
-                current["started_at"]
-                + current["timeout"]
-                + current.get("paused_total", 0)
-            )
-            if time.time() >= deadline:
-                self._kill(current["session"], current.get("pids", []))
-                self._finish(
-                    capture_id,
-                    "expired",
-                    "Timed out after %ds without a handshake" % current["timeout"],
-                    evidence,
-                    verified,
-                    confidence,
-                    evidence_lines,
-                    signals,
-                )
-                return
+                if now >= deadline:
+                    self._kill(current["session"], current.get("pids", []))
+                    self._finish(
+                        capture_id, "expired",
+                        "Timed out after %ds without a handshake" % current["timeout"],
+                        evidence, verified, confidence, evidence_lines, signals,
+                    )
+                    return
 
             time.sleep(POLL_INTERVAL)
 
@@ -579,6 +611,14 @@ class CaptureManager:
             signals,
         )
 
+    def _eapol_field_candidates(self):
+        """Yield (replay_field, nonce_field) pairs, cached working pair first."""
+        if self._eapol_fields:
+            yield self._eapol_fields
+        for pair in _EAPOL_FIELDS:
+            if pair != self._eapol_fields:
+                yield pair
+
     def _eapol_evidence(self, capture):
         """Count BSSID-matched EAPOL frames, distinct replay counters and nonces."""
         result = {"frames": 0, "replay": set(), "nonces": set(), "lines": []}
@@ -586,18 +626,30 @@ class CaptureManager:
         display_filter = "eapol && wlan.bssid == %s" % target
         files = sorted(glob.glob(capture["base"] + "*.cap"))
         for capfile in files:
-            command = [
-                "tshark", "-r", capfile, "-Y", display_filter,
-                "-T", "fields", "-e", "frame.number",
-                "-e", "eapol_key.replay_counter", "-e", "eapol_key.nonce",
-            ]
-            rc, out, err = run_command(command, timeout=20)
-            if rc != 0 and re.search(r"(?i)(aren't valid|unknown field|invalid field)", err):
+            out = ""
+            got = False
+            for replay_f, nonce_f in self._eapol_field_candidates():
                 command = [
                     "tshark", "-r", capfile, "-Y", display_filter,
                     "-T", "fields", "-e", "frame.number",
+                    "-e", replay_f, "-e", nonce_f,
                 ]
-                rc, out, err = run_command(command, timeout=20)
+                rc, cand_out, err = run_command(command, timeout=20)
+                if rc == 0:
+                    self._eapol_fields = (replay_f, nonce_f)
+                    out = cand_out
+                    got = True
+                    break
+                if not re.search(r"(?i)(aren'?t valid|unknown|invalid)", err):
+                    out = cand_out  # real tshark error, not a bad field name
+                    got = True
+                    break
+            if not got:
+                _, out, _ = run_command(
+                    ["tshark", "-r", capfile, "-Y", display_filter,
+                     "-T", "fields", "-e", "frame.number"],
+                    timeout=20,
+                )
             for line in out.splitlines():
                 if not line.strip():
                     continue

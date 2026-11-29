@@ -78,7 +78,7 @@
       <div id="queue-list" class="queue-list"><p class="muted">Nothing queued.</p></div>
     </section>
 
-    <section class="card">
+    <section class="card wide">
       <div class="section-head">
         <h2>2. Select networks</h2>
         <div class="row compact">
@@ -89,6 +89,7 @@
             <input id="retry-count" type="number" min="0" max="10" value="0">
           </label>
           <button id="start-btn" type="button">Start on selected</button>
+          <button id="campaign-btn" class="ghost" type="button">Auto campaign</button>
         </div>
       </div>
       <div class="row compact filter-row">
@@ -111,7 +112,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card wide">
       <div class="section-head">
         <h2>3. Live sessions</h2>
         <div class="row compact">
@@ -121,6 +122,23 @@
       </div>
       <div id="capture-list" class="capture-list">
         <p class="muted">No captures started yet.</p>
+      </div>
+    </section>
+
+    <section class="card wide">
+      <div class="section-head">
+        <h2>5. Campaign</h2>
+        <div class="row compact">
+          <span id="campaign-summary" class="muted"></span>
+          <button id="campaign-stop" class="danger ghost" type="button">Stop</button>
+        </div>
+      </div>
+      <p class="muted">Cycles captures across your selected targets, favouring the ones with active clients and parking each on a verified handshake. Runs until every target is captured or you stop it.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Network</th><th>BSSID</th><th>State</th><th>Clients</th><th>Tries</th><th>Best</th></tr></thead>
+          <tbody id="campaign-body"><tr><td colspan="6" class="muted">No campaign running.</td></tr></tbody>
+        </table>
       </div>
     </section>
 
@@ -139,6 +157,9 @@
             <option value="all">All</option>
             <option value="complete">Complete</option>
             <option value="incomplete">Incomplete</option>
+            <option value="failed">Failed</option>
+            <option value="stopped">Stopped</option>
+            <option value="expired">Expired</option>
           </select>
         </label>
         <button id="select-incomplete" class="ghost small" type="button">Select incomplete</button>
@@ -181,7 +202,7 @@
       <div id="settings" class="settings"></div>
     </section>
 
-    <section class="card">
+    <section class="card wide">
       <h2>Event log</h2>
       <div id="event-list" class="event-list"></div>
     </section>

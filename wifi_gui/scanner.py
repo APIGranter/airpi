@@ -194,6 +194,7 @@ def ensure_monitor_interfaces(max_adapters=2, management=None,
 def parse_airodump_csv(path):
     """Parse the AP section of an airodump-ng CSV into a list of dicts."""
     networks = []
+    clients = {}
     section = None
     with open(path, "r", errors="replace") as handle:
         for raw in handle:
@@ -206,27 +207,34 @@ def parse_airodump_csv(path):
             if line.startswith("Station MAC,"):
                 section = "station"
                 continue
-            if section != "ap" or line.startswith("#"):
+            if line.startswith("#"):
                 continue
             parts = [part.strip() for part in line.split(",")]
-            if len(parts) < 14 or not is_mac(parts[0]):
-                continue
-            channel = parts[3]
-            networks.append(
-                {
-                    "bssid": parts[0].upper(),
-                    "essid": parts[13] or "<hidden>",
-                    "channel": int(channel) if channel.isdigit() else channel,
-                    "first_seen": parts[1],
-                    "last_seen": parts[2],
-                    "privacy": parts[5],
-                    "cipher": parts[6],
-                    "auth": parts[7],
-                    "power": parts[8],
-                    "beacons": parts[9],
-                    "ivs": parts[10],
-                }
-            )
+            if section == "ap":
+                if len(parts) < 14 or not is_mac(parts[0]):
+                    continue
+                channel = parts[3]
+                networks.append(
+                    {
+                        "bssid": parts[0].upper(),
+                        "essid": parts[13] or "<hidden>",
+                        "channel": int(channel) if channel.isdigit() else channel,
+                        "first_seen": parts[1],
+                        "last_seen": parts[2],
+                        "privacy": parts[5],
+                        "cipher": parts[6],
+                        "auth": parts[7],
+                        "power": parts[8],
+                        "beacons": parts[9],
+                        "ivs": parts[10],
+                    }
+                )
+            elif section == "station":
+                # Station MAC, First, Last, Power, # packets, BSSID, Probes
+                if len(parts) < 6 or not is_mac(parts[5]):
+                    continue
+                ap = parts[5].upper()
+                clients[ap] = clients.get(ap, 0) + 1
 
     # Keep one row per BSSID - the one with the strongest signal.
     best = {}
@@ -234,7 +242,10 @@ def parse_airodump_csv(path):
         current = best.get(network["bssid"])
         if current is None or to_int(network["power"]) > to_int(current["power"]):
             best[network["bssid"]] = network
-    return sorted(best.values(), key=lambda n: to_int(n["power"]), reverse=True)
+    result = sorted(best.values(), key=lambda n: to_int(n["power"]), reverse=True)
+    for network in result:
+        network["clients"] = clients.get(network["bssid"], 0)
+    return result
 
 
 def scan_networks(interface, seconds=15, band="auto"):

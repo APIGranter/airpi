@@ -67,7 +67,7 @@ th, td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--bord
 th { position: sticky; top: 0; background: #0c110e; z-index: 1; color: var(--muted); font-weight: 500; text-transform: uppercase; font-size: 9.5px; letter-spacing: .5px; }
 th.check, td.check { width: 28px; text-align: center; }
 tbody tr:hover { background: rgba(86, 208, 126, .035); }
-#network-body td:nth-child(3), #archive-body td:nth-child(3) { color: var(--cyan); }
+#network-body td:nth-child(3), #archive-body td:nth-child(3), #campaign-body td:nth-child(2) { color: var(--cyan); }
 td a { color: var(--cyan); }
 input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; }
 .capture-list, .event-list { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow: auto; }
@@ -147,15 +147,22 @@ footer a:hover { text-decoration: underline; }
 @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { header, main, footer { margin-left: 14px; margin-right: 14px; } }
 
-/* layout: data-heavy panels (Select networks, Live sessions) span the full row
-   so their tables/meta never get squeezed into a narrow column or scroll sideways */
-main > section:nth-of-type(3),
-main > section:nth-of-type(4) { grid-column: 1 / -1; }
+/* Data-heavy panels carry the .wide class (grid-column: 1 / -1) in the markup. */
 
 /* refine layout: fixed 2-column grid (no empty 3rd column), equal-height rows,
    event log full width, and a bounded queue so a long backlog doesn't stretch the card */
 main { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
-main > section:nth-of-type(8) { grid-column: 1 / -1; }   /* event log */
 .queue-list { max-height: 240px; overflow: auto; }
 .pool-list { max-height: 200px; overflow: auto; }
 @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+
+/* live-sessions sortable table + status dots */
+.cap-table .cap-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+th.sortable { cursor: pointer; }
+th.sortable:hover { color: var(--text); }
+.capdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: middle; background: var(--border-bright); }
+.capdot.running { background: var(--accent); animation: pulse 2s ease-in-out infinite; }
+.capdot.queued { background: var(--warn); }
+.capdot.captured, .capdot.verified { background: var(--green-dim); }
+.capdot.failed { background: var(--error); }
+.capdot.expired, .capdot.stopped, .capdot.interrupted { background: var(--warn); }

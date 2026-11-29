@@ -10,6 +10,8 @@ DEFAULTS = {
     "band": "auto",
     "retry_count": 0,
     "retry_window": 120,
+    "post_capture_seconds": 45,
+    "campaign_scan_interval": 1800,
     "disk_limit_mb": 512,
     "wordlist_path": "/usr/share/wordlists/rockyou.txt",
     "event_log": "logs/events.jsonl",

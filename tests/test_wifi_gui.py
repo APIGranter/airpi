@@ -13,6 +13,7 @@ from wifi_gui.exporter import build_export
 from wifi_gui.health import health_snapshot
 from wifi_gui.notifier import build_message, is_configured
 from wifi_gui.scanner import parse_airodump_csv
+from wifi_gui.scheduler import Campaign
 
 CSV_SAMPLE = """BSSID, First time seen, Last time seen, channel, Speed, Privacy, Cipher, Authentication, Power, # beacons, # IV, LAN IP, ID Length, SSID, Key ID
 AA:BB:CC:DD:EE:FF, 2026-11-26 10:00:00, 2026-11-26 10:00:10, 6, 54, WPA2, CCMP, PSK, -42, 100, 0, 0.0.0.0, 5, MyNet,
@@ -66,6 +67,25 @@ class ScannerTests(unittest.TestCase):
             result = scanner.scan_networks("wlan0", seconds=3, band="auto")
         self.assertLessEqual(len(result["output"]), 4000)   # capped tail
         self.assertEqual(len(result["networks"]), 2)        # network list intact
+
+    def test_csv_parsing_counts_associated_clients(self):
+        sample = (
+            "BSSID, First, Last, channel, Speed, Privacy, Cipher, Auth, Power, # beacons, # IV, LAN IP, ID, ESSID, Key\n"
+            "AA:BB:CC:DD:EE:FF, t, t, 6, 54, WPA2, CCMP, PSK, -40, 100, 0, 0.0.0.0, 5, MyNet,\n"
+            "\n"
+            "Station MAC, First, Last, Power, # packets, BSSID, Probes\n"
+            "11:22:33:44:55:66, t, t, -50, 20, AA:BB:CC:DD:EE:FF,\n"
+            "77:88:99:AA:BB:CC, t, t, -60, 10, AA:BB:CC:DD:EE:FF,\n"
+            "DE:AD:BE:EF:00:01, t, t, -70, 5, (not associated),\n"
+        )
+        fd, path = tempfile.mkstemp(suffix=".csv")
+        os.write(fd, sample.encode()); os.close(fd)
+        try:
+            nets = parse_airodump_csv(path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(len(nets), 1)
+        self.assertEqual(nets[0]["clients"], 2)  # two associated; "(not associated)" ignored
 
     def _prepare_env(self, adapters, default_route_dev):
         """Patch scanner so ensure_monitor_interfaces runs without touching hardware."""
@@ -215,6 +235,18 @@ class CaptureManagerTests(unittest.TestCase):
         record.update(overrides)
         return record
 
+    def test_build_record_derives_band_from_channel(self):
+        mgr = self.manager
+        net = {"bssid": "aa:bb:cc:dd:ee:ff", "essid": "X"}
+        r5 = mgr._build_record({**net, "channel": "44"}, None, 300, "auto", 0, 1, None)
+        self.assertEqual(r5["band"], "5")          # 5 GHz channel -> band 5
+        r24 = mgr._build_record({**net, "channel": "6"}, None, 300, "auto", 0, 1, None)
+        self.assertEqual(r24["band"], "2.4")       # 2.4 GHz channel -> band 2.4
+        forced = mgr._build_record({**net, "channel": "6"}, None, 300, "5", 0, 1, None)
+        self.assertEqual(forced["band"], "5")      # explicit choice honoured
+        unknown = mgr._build_record({**net, "channel": ""}, None, 300, "auto", 0, 1, None)
+        self.assertEqual(unknown["band"], "auto")  # unknown channel -> auto
+
     def test_persistence_and_duration(self):
         self.manager._captures["cap_test"] = self._record()
         self.manager._save()
@@ -343,3 +375,77 @@ class HealthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _FakePool:
+    def __init__(self, adapters): self._adapters = adapters
+    def snapshot(self): return [dict(a) for a in self._adapters]
+
+
+class _FakeCaptureManager:
+    def __init__(self): self._caps = {}; self.started = []
+    def start(self, network, interface=None, timeout=300, band=None, retry_left=0):
+        cid = "cap%d" % (len(self.started) + 1)
+        self.started.append((network["bssid"], band))
+        self._caps[cid] = {"id": cid, "status": "running", "verified": False, "confidence": 0}
+        return {"ok": True, "queued": False, "capture": {"id": cid}}
+    def status(self): return list(self._caps.values())
+    def finish(self, cid, verified):
+        self._caps[cid].update(status="captured" if verified else "expired",
+                               verified=verified, confidence=100 if verified else 20)
+
+
+class CampaignTests(unittest.TestCase):
+    ONE_ADAPTER = [{"name": "wlan0mon", "mode": "monitor", "bands": ["2.4", "5"], "busy": False}]
+
+    def _campaign(self):
+        pool = _FakePool([dict(a) for a in self.ONE_ADAPTER])
+        mgr = _FakeCaptureManager()
+        return Campaign(mgr, pool, scan_fn=lambda *a, **k: {"networks": []}), pool, mgr
+
+    def _targets(self):
+        return [
+            {"bssid": "AA:AA:AA:AA:AA:AA", "essid": "Active", "channel": 6, "band": "2.4",
+             "state": "pending", "attempts": 0, "clients": 2, "last_attempt": None,
+             "last_active": time.time(), "capture_id": None, "confidence": 0},
+            {"bssid": "BB:BB:BB:BB:BB:BB", "essid": "Quiet", "channel": 6, "band": "2.4",
+             "state": "pending", "attempts": 0, "clients": 0, "last_attempt": None,
+             "last_active": None, "capture_id": None, "confidence": 0},
+        ]
+
+    def test_dispatch_prioritises_active_and_caps_at_adapter_count(self):
+        camp, _, mgr = self._campaign()
+        camp._targets = self._targets()
+        camp._dispatch()
+        capturing = [t for t in camp._targets if t["state"] == "capturing"]
+        self.assertEqual(len(capturing), 1)
+        self.assertEqual(capturing[0]["essid"], "Active")
+
+    def test_parks_on_verified_then_runs_next(self):
+        camp, _, mgr = self._campaign()
+        camp._targets = self._targets()
+        camp._dispatch()
+        active = next(t for t in camp._targets if t["essid"] == "Active")
+        mgr.finish(active["capture_id"], verified=True)
+        camp._reconcile()
+        self.assertEqual(active["state"], "parked")
+        camp._dispatch()
+        quiet = next(t for t in camp._targets if t["essid"] == "Quiet")
+        self.assertEqual(quiet["state"], "capturing")
+
+    def test_unverified_capture_requeues(self):
+        camp, _, mgr = self._campaign()
+        camp._targets = self._targets()
+        camp._dispatch()
+        active = next(t for t in camp._targets if t["essid"] == "Active")
+        mgr.finish(active["capture_id"], verified=False)
+        camp._reconcile()
+        self.assertEqual(active["state"], "pending")
+        self.assertEqual(active["attempts"], 1)
+
+    def test_all_parked_detection(self):
+        camp, _, _ = self._campaign()
+        camp._targets = self._targets()
+        for t in camp._targets:
+            t["state"] = "parked"
+        self.assertTrue(camp._all_parked())

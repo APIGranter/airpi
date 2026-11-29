@@ -22,6 +22,7 @@ from wifi_gui.events import events
 from wifi_gui.exporter import build_export
 from wifi_gui.health import health_snapshot
 from wifi_gui.notifier import TelegramNotifier
+from wifi_gui.scheduler import Campaign
 from wifi_gui.scanner import (
     ensure_monitor_interfaces,
     list_interfaces,
@@ -66,6 +67,13 @@ manager = CaptureManager(
     retry_window=positive_int(config.get("retry_window"), 120),
     disk_limit_mb=positive_int(config.get("disk_limit_mb"), 512),
     notifier=notifier,
+    post_capture_seconds=positive_int(config.get("post_capture_seconds"), 45, 5, 600),
+)
+campaign = Campaign(
+    manager,
+    pool,
+    scan_networks,
+    scan_seconds=positive_int(config.get("scan_seconds"), 15, 3, 120),
 )
 
 scan_state = {
@@ -232,6 +240,29 @@ def _run_scan(interface, seconds, band):
 @app.route("/api/networks")
 def api_networks():
     return jsonify(scan_state)
+
+
+@app.route("/api/campaign/start", methods=["POST"])
+def api_campaign_start():
+    payload = request.get_json(silent=True) or {}
+    networks = payload.get("networks") or []
+    timeout = positive_int(payload.get("timeout"), positive_int(config.get("capture_timeout"), 300), 30, 3600)
+    scan_interval = positive_int(
+        payload.get("scan_interval"),
+        positive_int(config.get("campaign_scan_interval"), 1800),
+        60, 86400,
+    )
+    return jsonify(campaign.start(networks, timeout, scan_interval))
+
+
+@app.route("/api/campaign/stop", methods=["POST"])
+def api_campaign_stop():
+    return jsonify(campaign.stop())
+
+
+@app.route("/api/campaign")
+def api_campaign():
+    return jsonify(campaign.status())
 
 
 @app.route("/api/capture/start", methods=["POST"])

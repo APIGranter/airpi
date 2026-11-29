@@ -220,6 +220,59 @@ async function startCaptures() {
   }
 }
 
+// ---------------------------------------------------------------- campaign
+async function startCampaign() {
+  const networks = lastNetworks.filter((n) => selectedNetworks.has(n.bssid));
+  if (!networks.length) return notify("Select target networks first.", "error");
+  try {
+    const result = await post("/api/campaign/start", {
+      networks: networks.map((n) => ({ bssid: n.bssid, essid: n.essid, channel: n.channel, clients: n.clients || 0 })),
+      timeout: Number($("#capture-timeout").value),
+    });
+    if (result.ok) notify(`Campaign started over ${result.targets} target(s).`, "ok");
+    else notify(result.error || "Could not start campaign.", "error");
+    await refresh();
+  } catch (error) { notify(error.message, "error"); }
+}
+
+async function stopCampaign() {
+  if (!confirm("Stop the campaign? Any running captures will finish on their own.")) return;
+  try {
+    const result = await post("/api/campaign/stop");
+    notify(result.stopped ? "Campaign stopped." : "No campaign was running.", "ok");
+    await refresh();
+  } catch (error) { notify(error.message, "error"); }
+}
+
+function renderCampaign(data) {
+  const summary = $("#campaign-summary");
+  const body = $("#campaign-body");
+  const stopBtn = $("#campaign-stop");
+  const s = (data && data.summary) || {};
+  if (summary) {
+    summary.textContent = data && data.active
+      ? `running \u00b7 ${s.parked}/${s.total} captured \u00b7 ${s.capturing} active, ${s.pending} waiting`
+      : (s.total ? `idle \u00b7 ${s.parked}/${s.total} captured` : "");
+  }
+  if (stopBtn) stopBtn.hidden = !(data && data.active);
+  if (!body) return;
+  const targets = (data && data.targets) || [];
+  if (!targets.length) {
+    body.innerHTML = '<tr><td colspan="6" class="muted">No campaign running.</td></tr>';
+    return;
+  }
+  const badge = { parked: "verified", capturing: "running", pending: "queued" };
+  body.innerHTML = targets.map((t) => `
+    <tr>
+      <td>${esc(t.essid)}</td>
+      <td>${esc(t.bssid)}</td>
+      <td><span class="badge ${badge[t.state] || "queued"}">${esc(t.state)}</span></td>
+      <td>${esc(t.clients)}</td>
+      <td>${esc(t.attempts)}</td>
+      <td>${t.confidence ? esc(t.confidence) + "%" : "-"}</td>
+    </tr>`).join("");
+}
+
 // ---------------------------------------------------------------- dashboard
 function statusBadges(capture) {
   const label = capture.paused ? "paused" : capture.status;
@@ -243,25 +296,49 @@ function evidenceBlock(capture) {
 
 async function refresh() {
   try {
-    const [captures, archive, eventsData, poolData, healthData, telegramData] = await Promise.all([
+    const [captures, archive, eventsData, poolData, healthData, telegramData, campaignData] = await Promise.all([
       api("/api/captures"),
       api("/api/captures/archive"),
       api("/api/events"),
       api("/api/pool"),
       api("/api/health"),
       api("/api/telegram/status"),
+      api("/api/campaign"),
     ]);
     renderCaptures(captures.captures);
     renderArchive(archive.captures);
     renderEvents(eventsData.events);
     renderPool(poolData, captures.captures);
     renderHealth(healthData);
+    renderCampaign(campaignData);
     $("#telegram-status").textContent = telegramData.configured
       ? `${telegramData.enabled ? "enabled" : "disabled"} · ${telegramData.queued} queued`
       : "set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID";
   } catch (error) {
     // Keep polling on transient errors.
   }
+}
+
+let captureSortField = null;
+let captureSortDir = 1;
+
+function captureActions(c) {
+  let html = "";
+  if (c.status === "running" && !c.paused) html += `<button class="ghost small" type="button" data-pause="${esc(c.id)}">Pause</button>`;
+  if (c.status === "running" && c.paused) html += `<button class="ghost small" type="button" data-resume="${esc(c.id)}">Resume</button>`;
+  if (["running", "queued"].includes(c.status)) html += `<button class="ghost danger small" type="button" data-stop="${esc(c.id)}">Cancel</button>`;
+  if (["captured", "failed", "expired", "stopped", "interrupted"].includes(c.status) && c.cap_files.length) html += `<button class="ghost small" type="button" data-verify="${esc(c.id)}">Verify</button>`;
+  return html || '<span class="muted">-</span>';
+}
+
+function cmpCapture(a, b, field) {
+  if (field === "channel" || field === "confidence") return (parseFloat(a[field]) || 0) - (parseFloat(b[field]) || 0);
+  if (field === "left") {
+    const la = a.status === "running" ? Math.max(0, (a.timeout || 0) - (a.elapsed || 0)) : -1;
+    const lb = b.status === "running" ? Math.max(0, (b.timeout || 0) - (b.elapsed || 0)) : -1;
+    return la - lb;
+  }
+  return String(a[field] ?? "").localeCompare(String(b[field] ?? ""));
 }
 
 function renderCaptures(captures) {
@@ -286,39 +363,47 @@ function renderCaptures(captures) {
     list.innerHTML = '<p class="muted">No captures started yet.</p>';
     return;
   }
-  const ordered = captures.slice().sort(
-    (a, b) => (a.started_at || a.queued_at || 0) - (b.started_at || b.queued_at || 0)
-  );
-  list.innerHTML = ordered.map((capture) => `
-    <div class="capture ${esc(capture.status)}">
-      <div class="capture-head">
-        <span class="capture-title">${esc(capture.essid)} <span class="muted">${esc(capture.bssid)}</span></span>
-        <span>${statusBadges(capture)}</span>
-      </div>
-      <div class="capture-meta">
-        Channel ${esc(capture.channel)} &middot; ${esc(capture.band)} GHz &middot;
-        adapter ${esc(capture.adapter || "waiting")} &middot; attempt ${esc(capture.attempt)}
-        ${capture.retry_left ? `&middot; ${esc(capture.retry_left)} retries left` : ""}
-        ${capture.session ? `&middot; tmux:${esc(capture.session)}` : ""}
-        &middot; ${capture.status === "running"
-          ? esc(formatEta(Math.max(0, (capture.timeout || 0) - (capture.elapsed || 0)))) + " left"
-          : esc(capture.elapsed) + "s / " + esc(capture.timeout) + "s"}
-      </div>
-      ${capture.reason ? `<div class="capture-meta">${esc(capture.reason)}</div>` : ""}
-      ${capture.evidence ? `<div class="capture-meta">${esc(capture.evidence)}</div>` : ""}
-      ${evidenceBlock(capture)}
-      ${capture.cap_files.length ? `<div class="capture-files">${capture.cap_files.map(esc).join("<br>")}</div>` : ""}
-      <div class="capture-actions">
-        ${capture.status === "running" && !capture.paused
-          ? `<button class="ghost" type="button" data-pause="${esc(capture.id)}">Pause</button>` : ""}
-        ${capture.status === "running" && capture.paused
-          ? `<button class="ghost" type="button" data-resume="${esc(capture.id)}">Resume</button>` : ""}
-        ${["running", "queued"].includes(capture.status)
-          ? `<button class="ghost danger" type="button" data-stop="${esc(capture.id)}">Cancel</button>` : ""}
-        ${["captured", "failed", "expired", "stopped", "interrupted"].includes(capture.status) && capture.cap_files.length
-          ? `<button class="ghost" type="button" data-verify="${esc(capture.id)}">Verify</button>` : ""}
-      </div>
-    </div>`).join("");
+
+  const rows = captures.slice();
+  if (captureSortField) rows.sort((a, b) => cmpCapture(a, b, captureSortField) * captureSortDir);
+  else rows.sort((a, b) => (a.started_at || a.queued_at || 0) - (b.started_at || b.queued_at || 0));
+
+  const cols = [
+    ["essid", "Network"], ["channel", "Ch"], ["status", "Status"],
+    ["adapter", "Adapter"], ["left", "Progress"], ["confidence", "Conf"], [null, ""],
+  ];
+  const head = cols.map(([f, label]) => {
+    if (!f) return `<th>${label}</th>`;
+    const arrow = captureSortField === f ? (captureSortDir > 0 ? " \u2191" : " \u2193") : "";
+    return `<th class="sortable" data-sort="${f}">${label}${arrow}</th>`;
+  }).join("");
+
+  const body = rows.map((c) => {
+    const progress = c.status === "running"
+      ? esc(formatEta(Math.max(0, (c.timeout || 0) - (c.elapsed || 0)))) + " left"
+      : esc(c.elapsed) + "s / " + esc(c.timeout) + "s";
+    const title = c.reason ? ` title="${esc(c.reason)}"` : "";
+    return `<tr${title}>
+      <td><span class="capdot ${esc(c.status)}"></span>${esc(c.essid)} <span class="muted">${esc(c.bssid)}</span></td>
+      <td>${esc(c.channel)}</td>
+      <td>${statusBadges(c)}</td>
+      <td>${esc(c.adapter || "waiting")}</td>
+      <td>${progress}</td>
+      <td>${c.complete || c.confidence ? esc(c.confidence) + "%" : "-"}</td>
+      <td class="cap-actions">${captureActions(c)}</td>
+    </tr>`;
+  }).join("");
+
+  list.innerHTML = `<div class="table-wrap"><table class="cap-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+
+  list.querySelectorAll("th.sortable").forEach((th) => {
+    th.addEventListener("click", () => {
+      const f = th.dataset.sort;
+      if (captureSortField === f) captureSortDir = -captureSortDir;
+      else { captureSortField = f; captureSortDir = 1; }
+      renderCaptures(captures);
+    });
+  });
 
   bindCaptureButton("#capture-list", "data-pause", "/pause", "Pause failed");
   bindCaptureButton("#capture-list", "data-resume", "/resume", "Resume failed");
@@ -345,11 +430,10 @@ const selectedArchive = new Set();
 function archiveVisible(captures) {
   const filter = $("#archive-status")?.value || "all";
   return captures.filter((capture) => {
+    if (filter === "all") return true;
     if (filter === "complete") return capture.status === "captured";
-    if (filter === "incomplete") {
-      return !["captured", "running", "queued"].includes(capture.status);
-    }
-    return true;
+    if (filter === "incomplete") return !["captured", "running", "queued"].includes(capture.status);
+    return capture.status === filter;  // specific status: failed / stopped / expired
   });
 }
 
@@ -474,6 +558,7 @@ const SETTING_FIELDS = [
   ["capture_timeout", "Capture timeout (s)", "number"],
   ["retry_count", "Retries", "number"],
   ["retry_window", "Retry window (s)", "number"],
+  ["post_capture_seconds", "Grace after handshake (s)", "number"],
   ["disk_limit_mb", "Capture limit (MB)", "number"],
   ["wordlist_path", "PC wordlist path", "text"],
   ["event_log", "Event log path", "text"],
@@ -573,6 +658,8 @@ $("#prepare-btn").addEventListener("click", async () => {
 
 $("#scan-btn").addEventListener("click", startScan);
 $("#start-btn").addEventListener("click", startCaptures);
+$("#campaign-btn")?.addEventListener("click", startCampaign);
+$("#campaign-stop")?.addEventListener("click", stopCampaign);
 $("#select-all").addEventListener("change", (event) => {
   visibleNetworks().forEach((network) => {
     if (event.target.checked) selectedNetworks.add(network.bssid);
