@@ -170,21 +170,28 @@ function renderNetworks() {
   }
   $("#network-count").textContent = `${networks.length} shown / ${lastNetworks.length} found`;
   if (!networks.length) {
-    body.innerHTML = '<tr><td colspan="7" class="muted">No matching networks.</td></tr>';
+    body.innerHTML = '<tr><td colspan="8" class="muted">No matching networks.</td></tr>';
     return;
   }
-  body.innerHTML = networks.map((network) => `
+  body.innerHTML = networks.map((network) => {
+    const c = Number(network.clients || 0);
+    const act = c > 0
+      ? `<span class="act active" title="${esc(c)} client(s) seen on this AP - more likely to hand over a handshake">${esc(c)} \u25cf</span>`
+      : `<span class="act idle" title="No clients seen yet - a handshake only happens when a device (re)connects">0</span>`;
+    return `
     <tr>
       <td class="check"><input class="net-check" type="checkbox"
-        data-bssid="${esc(network.bssid)}"
+        data-bssid="${esc(network.bssid)}" title="Select this network as a capture target"
         ${selectedNetworks.has(network.bssid) ? "checked" : ""}></td>
       <td>${esc(network.essid)}</td>
       <td>${esc(network.bssid)}</td>
       <td>${esc(network.channel)}</td>
       <td>${esc(network.power)}</td>
+      <td>${act}</td>
       <td>${esc(network.privacy)}</td>
       <td>${esc(network.cipher)}</td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
 
   body.querySelectorAll(".net-check").forEach((box) => {
     box.addEventListener("change", () => {
@@ -228,6 +235,7 @@ async function startCampaign() {
     const result = await post("/api/campaign/start", {
       networks: networks.map((n) => ({ bssid: n.bssid, essid: n.essid, channel: n.channel, clients: n.clients || 0 })),
       timeout: Number($("#capture-timeout").value),
+      perpetual: $("#campaign-perpetual") ? $("#campaign-perpetual").checked : true,
     });
     if (result.ok) notify(`Campaign started over ${result.targets} target(s).`, "ok");
     else notify(result.error || "Could not start campaign.", "error");
@@ -394,7 +402,10 @@ function renderCaptures(captures) {
     </tr>`;
   }).join("");
 
+  const prevScroll = (list.querySelector(".table-wrap") || {}).scrollTop || 0;
   list.innerHTML = `<div class="table-wrap"><table class="cap-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const wrap = list.querySelector(".table-wrap");
+  if (wrap) wrap.scrollTop = prevScroll;
 
   list.querySelectorAll("th.sortable").forEach((th) => {
     th.addEventListener("click", () => {
@@ -739,7 +750,7 @@ $("#telegram-test").addEventListener("click", async () => {
   const table = body && body.closest("table");
   if (!table) return;
   const ths = table.querySelectorAll("thead th");
-  const fields = [null, "essid", "bssid", "channel", "power", "privacy", "cipher"];
+  const fields = [null, "essid", "bssid", "channel", "power", "clients", "privacy", "cipher"];
   ths.forEach((th, i) => {
     const field = fields[i];
     if (!field) return;

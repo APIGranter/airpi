@@ -252,7 +252,8 @@ def api_campaign_start():
         positive_int(config.get("campaign_scan_interval"), 1800),
         60, 86400,
     )
-    return jsonify(campaign.start(networks, timeout, scan_interval))
+    perpetual = bool(payload.get("perpetual", True))
+    return jsonify(campaign.start(networks, timeout, scan_interval, perpetual))
 
 
 @app.route("/api/campaign/stop", methods=["POST"])

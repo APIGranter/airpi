@@ -30,9 +30,10 @@ class Campaign:
         self._last_scan = 0
         self.timeout = 300
         self.scan_interval = 1800
+        self.perpetual = True
 
     # ---- control -----------------------------------------------------
-    def start(self, networks, timeout=300, scan_interval=1800):
+    def start(self, networks, timeout=300, scan_interval=1800, perpetual=True):
         with self._lock:
             if self._active:
                 return {"ok": False, "error": "A campaign is already running"}
@@ -61,6 +62,7 @@ class Campaign:
             self._targets = targets
             self.timeout = max(30, int(timeout))
             self.scan_interval = max(60, int(scan_interval))
+            self.perpetual = bool(perpetual)
             self._last_scan = 0
             self._stop.clear()
             self._active = True
@@ -86,6 +88,10 @@ class Campaign:
                 self._reconcile()
                 self._dispatch()
                 if self._all_parked():
+                    break
+                # Single-pass mode: stop once every target has been tried at least
+                # once and nothing is still capturing (perpetual keeps cycling).
+                if not self.perpetual and self._pass_complete():
                     break
                 self._stop.wait(TICK)
         finally:
@@ -187,6 +193,13 @@ class Campaign:
         # active targets first (0 < 1), then least-recently-attempted
         return (0 if active else 1, t["last_attempt"] or 0)
 
+    def _pass_complete(self):
+        with self._lock:
+            return bool(self._targets) and all(
+                t["state"] == "parked" or (t["state"] == "pending" and t["attempts"] > 0)
+                for t in self._targets
+            ) and not any(t["state"] == "capturing" for t in self._targets)
+
     def _all_parked(self):
         with self._lock:
             return bool(self._targets) and all(t["state"] == "parked" for t in self._targets)
@@ -209,6 +222,7 @@ class Campaign:
             return {
                 "active": self._active, "timeout": self.timeout,
                 "scan_interval": self.scan_interval, "last_scan": self._last_scan,
+                "perpetual": self.perpetual,
                 "targets": targets, "summary": summary,
             }
 

@@ -34,16 +34,16 @@
     <section class="card">
       <h2>1. Adapters &amp; discovery</h2>
       <div class="row primary-row">
-        <button id="prepare-btn" type="button">Prepare adapters</button>
-        <button id="scan-btn" type="button">Scan networks</button>
-        <label>Band
+        <button id="prepare-btn" type="button" title="Put your Wi-Fi adapters into monitor mode automatically, one at a time. Needed once before scanning or capturing.">Prepare adapters</button>
+        <button id="scan-btn" type="button" title="Sweep the air for nearby networks using a ready monitor adapter.">Scan networks</button>
+        <label title="Which band to scan/capture on. Auto covers both; pick one to focus a single-band adapter.">Band
           <select id="band">
             <option value="auto">Auto (all)</option>
             <option value="2.4">2.4 GHz</option>
             <option value="5">5 GHz</option>
           </select>
         </label>
-        <label>Scan seconds
+        <label title="How long each scan sweep runs. Longer finds more networks but ties up the adapter.">Scan seconds
           <input id="scan-seconds" type="number" min="3" max="120" value="15">
         </label>
       </div>
@@ -60,8 +60,8 @@
           <label>Scan adapter
             <select id="scan-iface"><option value="">Auto (ready monitor)</option></select>
           </label>
-          <button id="refresh-ifaces" class="ghost" type="button">Refresh</button>
-          <button id="monitor-btn" class="ghost" type="button">Monitor mode (manual)</button>
+          <button id="refresh-ifaces" class="ghost" type="button" title="Re-detect wireless adapters and their modes.">Refresh</button>
+          <button id="monitor-btn" class="ghost" type="button" title="Force a specific adapter into monitor mode. Prepare adapters usually handles this for you.">Monitor mode (manual)</button>
         </div>
         <p class="hint muted">Prepare adapters handles monitor mode for you. Use these only to force a specific adapter.</p>
         <p id="monitor-output" class="output muted"></p>
@@ -82,19 +82,19 @@
       <div class="section-head">
         <h2>2. Select networks</h2>
         <div class="row compact">
-          <label>Timeout (s)
+          <label title="How long to listen on each target before giving up if no handshake appears.">Timeout (s)
             <input id="capture-timeout" type="number" min="30" max="3600" value="300">
           </label>
-          <label>Retries
+          <label title="If a capture times out with nothing, how many more times to try it.">Retries
             <input id="retry-count" type="number" min="0" max="10" value="0">
           </label>
-          <button id="start-btn" type="button">Start on selected</button>
-          <button id="campaign-btn" class="ghost" type="button">Auto campaign</button>
+          <button id="start-btn" type="button" title="Start a one-off capture on each ticked network.">Start on selected</button>
+          <button id="campaign-btn" class="ghost" type="button" title="Hand the ticked networks to the scheduler: it captures them in turn, favouring active ones and parking each on a verified handshake.">Auto campaign</button>
         </div>
       </div>
       <div class="row compact filter-row">
-        <input id="network-search" type="search" placeholder="Search ESSID / BSSID">
-        <label class="inline"><input id="wpa-only" type="checkbox"> WPA only</label>
+        <input id="network-search" type="search" placeholder="Search ESSID / BSSID" title="Filter the list by name or MAC.">
+        <label class="inline" title="Hide open and non-WPA networks (handshakes only exist on WPA/WPA2)."><input id="wpa-only" type="checkbox"> WPA only</label>
         <span id="network-count" class="muted"></span>
       </div>
       <div class="table-wrap">
@@ -102,11 +102,11 @@
           <thead>
             <tr>
               <th class="check"><input id="select-all" type="checkbox" title="Select all visible"></th>
-              <th>ESSID</th><th>BSSID</th><th>Ch</th><th>Power</th><th>Privacy</th><th>Cipher</th>
+              <th>ESSID</th><th>BSSID</th><th>Ch</th><th>Power</th><th>Clients</th><th>Privacy</th><th>Cipher</th>
             </tr>
           </thead>
           <tbody id="network-body">
-            <tr><td colspan="7" class="muted">Run a scan to discover networks.</td></tr>
+            <tr><td colspan="8" class="muted">Run a scan to discover networks.</td></tr>
           </tbody>
         </table>
       </div>
@@ -117,7 +117,7 @@
         <h2>3. Live sessions</h2>
         <div class="row compact">
           <span id="capture-eta" class="eta"></span>
-          <button id="stop-all-btn" class="danger ghost" type="button">Cancel all</button>
+          <button id="stop-all-btn" class="danger ghost" type="button" title="Cancel every running and queued capture.">Cancel all</button>
         </div>
       </div>
       <div id="capture-list" class="capture-list">
@@ -129,8 +129,9 @@
       <div class="section-head">
         <h2>5. Campaign</h2>
         <div class="row compact">
+          <label class="inline" title="On: keep cycling un-captured targets until every one is captured or you stop. Off: try each target once, then finish."><input id="campaign-perpetual" type="checkbox" checked> Perpetual</label>
           <span id="campaign-summary" class="muted"></span>
-          <button id="campaign-stop" class="danger ghost" type="button">Stop</button>
+          <button id="campaign-stop" class="danger ghost" type="button" title="Stop the campaign. Captures already running finish on their own.">Stop</button>
         </div>
       </div>
       <p class="muted">Cycles captures across your selected targets, favouring the ones with active clients and parking each on a verified handshake. Runs until every target is captured or you stop it.</p>
@@ -146,8 +147,8 @@
       <div class="section-head">
         <h2>4. Stored captures</h2>
         <div class="row compact">
-          <a class="button-link" href="/api/captures/export">Export bundle (.zip)</a>
-          <a class="button-link ghost-link" href="/api/captures/download-all">Raw files (.zip)</a>
+          <a class="button-link" href="/api/captures/export" title="Download captures plus a ready-to-run crack script for your PC.">Export bundle (.zip)</a>
+          <a class="button-link ghost-link" href="/api/captures/download-all" title="Download just the .cap files and index.">Raw files (.zip)</a>
         </div>
       </div>
       <p class="muted">Kept across restarts. Export to your main PC to run dictionaries there.</p>
@@ -162,8 +163,8 @@
             <option value="expired">Expired</option>
           </select>
         </label>
-        <button id="select-incomplete" class="ghost small" type="button">Select incomplete</button>
-        <button id="archive-delete" class="ghost danger small" type="button">Delete selected</button>
+        <button id="select-incomplete" class="ghost small" type="button" title="Tick every capture that is not a completed handshake (failed, expired, stopped).">Select incomplete</button>
+        <button id="archive-delete" class="ghost danger small" type="button" title="Permanently delete the ticked captures and their files from the Pi.">Delete selected</button>
         <span id="archive-count" class="muted"></span>
       </div>
       <div class="table-wrap">
@@ -189,7 +190,7 @@
       </div>
       <div id="health" class="health"></div>
       <div class="row compact telegram-row">
-        <button id="telegram-test" class="ghost small" type="button">Send Telegram test</button>
+        <button id="telegram-test" class="ghost small" type="button" title="Send a test message to confirm your Telegram bot token and chat ID work.">Send Telegram test</button>
         <span id="telegram-status" class="muted"></span>
       </div>
     </section>
@@ -197,7 +198,7 @@
     <section class="card">
       <div class="section-head">
         <h2>Settings</h2>
-        <button id="save-config" class="ghost" type="button">Save settings</button>
+        <button id="save-config" class="ghost" type="button" title="Save these settings to the Pi.">Save settings</button>
       </div>
       <div id="settings" class="settings"></div>
     </section>

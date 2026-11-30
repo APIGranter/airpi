@@ -166,3 +166,7 @@ th.sortable:hover { color: var(--text); }
 .capdot.captured, .capdot.verified { background: var(--green-dim); }
 .capdot.failed { background: var(--error); }
 .capdot.expired, .capdot.stopped, .capdot.interrupted { background: var(--warn); }
+
+/* scanned-network activity cell */
+.act.active { color: var(--green); font-weight: 500; }
+.act.idle { color: var(--muted); }
